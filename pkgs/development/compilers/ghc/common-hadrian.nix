@@ -338,6 +338,21 @@
             })
           ]
 
+      # The stage0 libffi/gmp flag leak this patch fixes affects *all* cross
+      # GHCs and the fix would ideally apply to all of them, but (a) the
+      # patch's context only exists in GHC >= 9.12 (the Cabal Flags section it
+      # touches was refactored in 9.12; hunk 1 fails on 9.10) and (b) ungated
+      # it changes the derivation of every cross/static GHC (including the
+      # whole pkgsStatic Haskell package set), so it is scoped to wasm for now
+      # to keep this changeset rebuild-free outside wasm.
+      # TODO(@sternenseemann): regenerate the patch for older GHCs and widen
+      # the gate in a dedicated PR; the proper long-term fix is upstreaming
+      # the notStage0 guards to GHC's hadrian.
+      # N.B. keep this condition in sync with the depsBuildBuild one below.
+      ++ lib.optionals (stdenv.targetPlatform.isWasm && lib.versionAtLeast version "9.12") [
+        ./hadrian-headers-hack.patch
+      ]
+
       ++ (import ./common-llvm-patches.nix { inherit lib version fetchpatch; });
 
     stdenv = stdenvNoCC;
@@ -788,7 +803,22 @@ stdenv.mkDerivation (
       buildCC
       # stage0 builds terminfo unconditionally, so we always need ncurses
       ncurses
-    ];
+    ]
+    # Only needed when hadrian-headers-hack.patch (see above) is applied: the
+    # patch stops hadrian from passing the (target) libffi/gmp directories to
+    # Stage0, so Stage0 has to find the host libraries via the normal setup
+    # hooks instead. Keep the condition in sync with the patch's; builds not
+    # applying the patch must not gain these dependencies, as that would
+    # needlessly change their derivations (breaking cache hits).
+    ++ lib.optionals (stdenv.targetPlatform.isWasm && lib.versionAtLeast version "9.12") (
+      lib.optionals (!enableNativeBignum) [
+        gmp
+      ]
+      ++ lib.optionals (libffi != null) [
+        # TODO(@AlexandreTunstall,@alexfmpe,@sternenseemann): revisit w.r.t. libffi handling in GHC >= 10
+        libffi
+      ]
+    );
 
     # Prevent stage0 ghc from leaking into the final result. This was an issue
     # with GHC 9.6.
