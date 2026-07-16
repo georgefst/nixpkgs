@@ -41,6 +41,10 @@ self: super:
 
   ghc-settings-edit = self.callPackage ../tools/haskell/ghc-settings-edit { };
 
+  # Codegen tool used by GHC upstream for wasm FFI support, see
+  # pkgs/by-name/li/libffi-wasm-ghc/package.nix
+  libffi-wasm = self.callPackage ../../by-name/li/libffi-wasm-ghc/codegen.nix { };
+
   iserv-proxy = self.callPackage ../tools/haskell/iserv-proxy { };
 
   # Upstream won't upload vaultenv to Hackage:
