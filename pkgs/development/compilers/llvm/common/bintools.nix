@@ -57,7 +57,24 @@ runCommand "${pname}-${version}"
       ln -s $llvmBin/llvm-debuginfod-find $out/bin/${targetPrefix}debuginfod-find
     fi
 
-    ln -s ${lld}/bin/lld $out/bin/${targetPrefix}ld
+    ${
+      # LLD is a multi-target linker that dispatches on argv[0]: it enters wasm
+      # linker mode only when the basename contains "wasm-ld" (e.g. "wasm-ld",
+      # "wasm32-unknown-wasi-wasm-ld").  A plain symlink to "lld" with a name
+      # like "wasm32-unknown-wasi-ld" does NOT match, so LLD falls back to ELF
+      # mode and rejects wasm object files ("unknown file type").
+      #
+      # For wasm targets we create a tiny wrapper that execs wasm-ld, giving it
+      # the correct argv[0].  Non-wasm targets keep the direct symlink to lld.
+      if stdenv.targetPlatform.isWasm then
+        ''
+          printf '%s\n' '#!${stdenv.shell}' 'exec ${lld}/bin/wasm-ld "$@"' \
+            > $out/bin/${targetPrefix}ld
+          chmod +x $out/bin/${targetPrefix}ld
+        ''
+      else
+        "ln -s ${lld}/bin/lld $out/bin/${targetPrefix}ld"
+    }
 
     # Only >=13 show GNU windres compatible in help
     ln -s $llvmBin/llvm-rc $out/bin/${targetPrefix}windres
