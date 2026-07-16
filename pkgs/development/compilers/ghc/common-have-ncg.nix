@@ -11,4 +11,7 @@ stdenv.targetPlatform.isx86
 || (lib.versionOlder version "9.4" && stdenv.targetPlatform.isSparc)
 || (lib.versionAtLeast version "9.2" && stdenv.targetPlatform.isAarch64)
 || (lib.versionAtLeast version "9.6" && stdenv.targetPlatform.isGhcjs)
+# The wasm backend (merged in 9.6) brings along its own NCG, so LLVM is not
+# needed: https://gitlab.haskell.org/ghc/ghc/-/blob/master/compiler/GHC/CmmToAsm/Wasm.hs
+|| (lib.versionAtLeast version "9.6" && stdenv.targetPlatform.isWasm)
 || (lib.versionAtLeast version "9.12" && stdenv.targetPlatform.isRiscV64)

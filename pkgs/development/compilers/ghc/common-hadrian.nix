@@ -38,6 +38,10 @@
   ncurses,
 
   # GHC can be built with system libffi or a bundled one.
+  # N.B. this argument is filled in by callPackage, so the default is only
+  # relevant when importing this file directly. For wasm targets, this
+  # argument is ignored in favour of GHC upstream's own libffi port (see
+  # targetLibs and libDeps below).
   libffi ? null,
 
   useLLVM ? !(import ./common-have-ncg.nix { inherit lib stdenv version; }),
@@ -51,17 +55,25 @@
   # bignum backend instead of the faster but GPLed gmp backend.
   enableNativeBignum ?
     stdenv.targetPlatform.isGhcjs
+    # GHC upstream supports both bignum backends for the wasm backend (their
+    # release bindists use gmp), but we use native bignum for now to keep the
+    # set of required cross-compiled C libraries minimal.
+    || stdenv.targetPlatform.isWasm
     || !(lib.meta.availableOn stdenv.hostPlatform gmp)
     || !(lib.meta.availableOn stdenv.targetPlatform gmp),
   gmp,
 
   # If enabled, use -fPIC when compiling static libs.
   enableRelocatedStaticLibs ?
-    stdenv.targetPlatform != stdenv.hostPlatform && !stdenv.targetPlatform.isWindows,
+    stdenv.targetPlatform != stdenv.hostPlatform
+    && !stdenv.targetPlatform.isWindows
+    # -fPIC -fexternal-dynamic-refs are not appropriate for the wasm backend.
+    && !stdenv.targetPlatform.isWasm,
 
   # Exceeds Hydra output limit (at the time of writing ~3GB) when cross compiled to riscv64.
   # A riscv64 cross-compiler fits into the limit comfortably.
-  enableProfiledLibs ? !stdenv.hostPlatform.isRiscV64,
+  # The wasm backend has no profiling runtime support.
+  enableProfiledLibs ? !stdenv.hostPlatform.isRiscV64 && !stdenv.targetPlatform.isWasm,
 
   # Whether to build dynamic libs for the standard library (on the target
   # platform). Static libs are always built.
@@ -72,6 +84,9 @@
     !(
       stdenv.targetPlatform.isWindows
       || stdenv.targetPlatform.isGhcjs
+      # ncurses' meta.platforms claims wasi support, but terminfo makes
+      # little sense for wasm and upstream doesn't build it either.
+      || stdenv.targetPlatform.isWasm
       # Before <https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13932>,
       # we couldn't force hadrian to build terminfo for different triples.
       || (
@@ -118,7 +133,21 @@
         # While split sections are now enabled by default in ghc 8.8 for windows,
         # they seem to lead to `too many sections` errors when building base for
         # profiling.
-        ++ (if stdenv.targetPlatform.isWindows then [ "no_split_sections" ] else [ "split_sections" ]);
+        #
+        # GHC upstream never builds the wasm backend with split sections (see
+        # .gitlab/generate-ci/gen_ci.hs; neither do ghc-wasm-meta or
+        # haskell.nix) and they'd be of little use anyway since wasm-ld
+        # removes unused code by default. They are also a latent hazard:
+        # hadrian's split sections logic passes a linker script to the merge
+        # objects command (-T merge_sections.ld) which wasm-ld doesn't
+        # support. (Currently unreachable for wasm since GHCi object files
+        # are disabled, see hadrian's Oracles.Flag.platformSupportsGhciObjects.)
+        ++ (
+          if stdenv.targetPlatform.isWindows || stdenv.targetPlatform.isWasm then
+            [ "no_split_sections" ]
+          else
+            [ "split_sections" ]
+        );
     in
     baseFlavour + lib.concatMapStrings (t: "+${t}") transformers,
 
@@ -428,7 +457,12 @@ let
   libDeps =
     platform:
     lib.optional enableTerminfo ncurses
-    ++ lib.optionals (!targetPlatform.isGhcjs) [ libffi ]
+    ++ lib.optionals (!targetPlatform.isGhcjs) [
+      # The wasm backend needs GHC upstream's own libffi port (see targetLibs);
+      # note that this only concerns the target platform's libffi: the host
+      # side of a wasm cross-compiler uses regular libffi as usual.
+      (if platform.isWasm then targetLibs.libffi else libffi)
+    ]
     # Bindist configure script fails w/o elfutils in linker search path
     # https://gitlab.haskell.org/ghc/ghc/-/issues/22081
     ++ lib.optional enableDwarf elfutils
@@ -437,6 +471,7 @@ let
       platform.libc != "glibc"
       && !targetPlatform.isWindows
       && !targetPlatform.isGhcjs
+      && !targetPlatform.isWasm
       && !targetPlatform.useAndroidPrebuilt
     ) libiconv;
 
@@ -547,6 +582,14 @@ let
       ncurses
       numactl
       ;
+  }
+  // lib.optionalAttrs targetPlatform.isWasm {
+    # GHC's wasm backend requires upstream's own libffi port; regular libffi
+    # has no wasm32-wasi support. Note that GHC's bundled libffi (used when
+    # the libffi argument is null) is not a way out either: it is the regular
+    # libffi, too.
+    libffi =
+      (if hostPlatform != targetPlatform then targetPackages else pkgsHostTarget).libffi-wasm-ghc;
   };
 
   # Our Cabal compiler name
