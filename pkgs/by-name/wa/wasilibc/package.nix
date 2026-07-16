@@ -11,6 +11,11 @@
   wkg,
   firefox-unwrapped,
   firefox-esr-unwrapped,
+  # For tests. Since wasilibc is only ever built for wasi hosts, the in-scope
+  # runCommandCC gives us a compiler that targets wasi and links against this
+  # very package (via the stdenv fixed point).
+  runCommandCC,
+  wasmtime,
 }:
 
 stdenvNoLibc.mkDerivation (finalAttrs: {
@@ -72,6 +77,43 @@ stdenvNoLibc.mkDerivation (finalAttrs: {
     libdir = "/lib/${stdenvNoLibc.system}";
     tests = {
       inherit firefox-unwrapped firefox-esr-unwrapped;
+      # Check that trivial C(++) binaries can be compiled, linked and executed;
+      # a much quicker way than building firefox to see if linking works.
+      # Originally from https://github.com/NixOS/nixpkgs/pull/225000, revived
+      # as groundwork for GHC's wasm backend which needs a working
+      # clang + wasilibc toolchain.
+      simple-c-cxx-binaries =
+        runCommandCC "simple-c-cxx-binaries"
+          {
+            nativeBuildInputs = [
+              # spliced: this is the build platform's wasmtime
+              wasmtime
+            ];
+          }
+          ''
+            cat > test.c <<EOF
+            #include <stdio.h>
+            int main(void) {
+              puts("Hello from C");
+              return 0;
+            }
+            EOF
+            cat > test.cpp <<EOF
+            #include <iostream>
+            int main(void) {
+              std::cout<<"Hello from C++\n";
+              return 0;
+            }
+            EOF
+
+            mkdir -p "$out/bin"
+            $CC -o "$out/bin/test-c" test.c
+            $CXX -o "$out/bin/test-cxx" test.cpp
+
+            export HOME=$TMPDIR
+            wasmtime run "$out/bin/test-c"
+            wasmtime run "$out/bin/test-cxx"
+          '';
     };
   };
 
