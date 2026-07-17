@@ -28,7 +28,13 @@ let
     canProxyTH =
       # Using iserv-proxy with 9.4 yields
       #   no location info>: error: Dynamic loading not supported
-      lib.versionAtLeast ghc.version "9.6" && stdenv.hostPlatform.emulatorAvailable buildPackages;
+      lib.versionAtLeast ghc.version "9.6"
+      && stdenv.hostPlatform.emulatorAvailable buildPackages
+      # iserv-proxy-interpreter depends on network, which has no wasi port.
+      # GHC's wasm backend instead implements the external interpreter via
+      # its own dynamic linker script (dyld.mjs), which runs under nodejs
+      # rather than through iserv-proxy.
+      && !stdenv.hostPlatform.isWasm;
 
     iservWrapper =
       let
