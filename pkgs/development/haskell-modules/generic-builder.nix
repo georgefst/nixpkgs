@@ -133,7 +133,13 @@ in
   # TODO enable shared libs for cross-compiling
   enableSharedExecutables ? false,
   enableSharedLibraries ?
-    !stdenv.hostPlatform.isStatic
+    # The wasi platform counts as static (executables are fully static), but
+    # the wasm backend's RTS linker only supports shared libraries, so GHC
+    # compiles the dependencies of TemplateHaskell-enabled modules with
+    # -dynamic-too and requires the dyn interfaces and shared objects of all
+    # their imports. Libraries therefore need to be built shared whenever the
+    # compiler supports it.
+    (!stdenv.hostPlatform.isStatic || stdenv.hostPlatform.isWasm)
     && (ghc.enableShared or false)
     && !stdenv.hostPlatform.useAndroidPrebuilt, # TODO: figure out why /build leaks into RPATH
   enableDeadCodeElimination ? (!stdenv.hostPlatform.isDarwin), # TODO: use -dead_strip for darwin
@@ -1111,6 +1117,15 @@ lib.fix (
       // optionalAttrs (args ? changelog) { inherit changelog; }
       // optionalAttrs (args ? mainProgram) { inherit mainProgram; };
 
+    }
+    // optionalAttrs (stdenv.hostPlatform.isWasm && enableSharedLibraries) {
+      # The wasi platform counts as static, so the static stdenv adapters
+      # would otherwise append --enable-static --disable-shared to
+      # configureFlags (overriding the flags computed above, since cabal
+      # lets the last flag win) and -static to NIX_CFLAGS_LINK (breaking
+      # the shared-library links).
+      dontAddStaticConfigureFlags = true;
+      dontAddStaticLinkFlags = true;
     }
     // optionalAttrs (args ? sourceRoot) { inherit sourceRoot; }
     // optionalAttrs (args ? setSourceRoot) { inherit setSourceRoot; }
