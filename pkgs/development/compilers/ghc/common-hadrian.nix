@@ -28,6 +28,8 @@
   fetchgit,
   perl,
   python3,
+  # Interpreter host for the wasm backend's jsffi scripts, see nativeBuildInputs.
+  nodejs,
   sphinx,
   xattr,
   autoSignDarwinBinariesHook,
@@ -77,7 +79,12 @@
 
   # Whether to build dynamic libs for the standard library (on the target
   # platform). Static libs are always built.
-  enableShared ? with stdenv.targetPlatform; !isWindows && !useiOSPrebuilt && !isStatic && !isGhcjs,
+  enableShared ?
+    # The wasm RTS linker (dyld.mjs) can only load shared libraries, so
+    # Template Haskell and GHCi require them despite the platform being
+    # isStatic. See hadrian's Oracles.Flag.targetRTSLinkerOnlySupportsSharedLibs.
+    stdenv.targetPlatform.isWasm
+    || (with stdenv.targetPlatform; !isWindows && !useiOSPrebuilt && !isStatic && !isGhcjs),
 
   # Whether to build terminfo.
   enableTerminfo ?
@@ -596,7 +603,20 @@ let
     # libffi, too.
     libffi =
       (if hostPlatform != targetPlatform then targetPackages else pkgsHostTarget).libffi-wasm-ghc;
+    # Needed to assemble wasmDyldLibDir below.
+    inherit (if hostPlatform != targetPlatform then targetPackages else pkgsHostTarget) wasilibc;
   };
+
+  # Directory collecting all shared system libraries that GHC's wasm dynamic
+  # linker (dyld.mjs) must be able to locate at run time: wasilibc's libc.so
+  # and friends, plus libffi.so. Substituted into compiler/GHC.hs, see
+  # postPatch. Analogous to haskell.nix's `lib-wasm`.
+  wasmDyldLibDir = buildPackages.runCommand "wasm32-wasi-dyld-libdir" { } ''
+    mkdir -p $out
+    ln -st $out \
+      ${lib.getLib targetLibs.wasilibc}${targetLibs.wasilibc.libdir}/*.so \
+      ${lib.getLib targetLibs.libffi}/lib/libffi.so
+  '';
 
   # Our Cabal compiler name
   haskellCompilerName = "ghc-${version}";
@@ -617,6 +637,19 @@ let
 
       postPatch = ''
         patchShebangs --build .
+      ''
+      # Make the wasm dynamic linker (dyld.mjs) find the shared system
+      # libraries at run time. Upstream determines this directory by querying
+      # the C compiler for its library search paths, which relies on
+      # wasi-sdk's layout and comes up with a nonsensical answer (clang's
+      # resource directory) with nixpkgs' clang.
+      # TODO: upstream a GHC flag/setting for the dyld library directory
+      # instead of the getGccSearchDirectory heuristic, which assumes
+      # wasi-sdk's layout.
+      + lib.optionalString targetPlatform.isWasm ''
+        substituteInPlace compiler/GHC.hs --replace-fail \
+          'last <$> Loader.getGccSearchDirectory logger dflags "libraries"' \
+          'pure "${wasmDyldLibDir}"'
       '';
 
       # GHC is a bit confused on its cross terminology.
@@ -895,6 +928,14 @@ let
       ]
       ++ lib.optionals enableDocs [
         sphinx
+      ]
+      ++ lib.optionals targetPlatform.isWasm [
+        # For patchShebangs to embed a proper store path into the wasm backend's
+        # jsffi scripts (dyld.mjs, post-link.mjs), which the installed compiler
+        # runs for TH/GHCi/JSFFI support. This deliberately makes nodejs part of
+        # the compiler's runtime closure: it is the interpreter host for TH and
+        # GHCi as well as the JSFFI post-linker.
+        nodejs
       ];
 
       # For building runtime libs
