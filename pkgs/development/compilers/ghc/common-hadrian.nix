@@ -462,7 +462,14 @@ let
       "*.*.ghc.c.opts += -optc-std=gnu99"
     ]
     # Inform GHC that we can't load dynamic libraries which forces iserv-proxy to load static libraries.
-    ++ lib.optionals targetPlatform.isStatic [
+    # Not for wasm, despite it being isStatic: its external interpreter (GHC's
+    # own dyld.mjs) loads *only* shared libraries. Disabling the flag compiles
+    # the package DLL loading path out of GHC.Linker.Loader.loadPackage
+    # (CAN_LOAD_DLL), making the loader silently "load" packages without
+    # loading anything into the interpreter, so any TH splice referencing a
+    # package outside ghci's own dependency closure fails with
+    # "GHC.ByteCode.Linker.lookupCE ... couldn't find the following symbol".
+    ++ lib.optionals (targetPlatform.isStatic && !targetPlatform.isWasm) [
       "*.ghc.cabal.configure.opts += --flags=-dynamic-system-linker"
     ];
 
