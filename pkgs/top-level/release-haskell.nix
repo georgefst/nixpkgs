@@ -467,6 +467,22 @@ let
               };
             };
 
+        wasi32 =
+          removePlatforms
+            [
+              # Untested on darwin; keep the Hydra job list small.
+              "x86_64-darwin"
+              "aarch64-darwin"
+            ]
+            {
+              haskell.packages.ghc9141 = {
+                inherit (packagePlatforms pkgs.pkgsCross.wasi32.haskell.packages.ghc9141)
+                  ghc
+                  hello
+                  ;
+              };
+            };
+
         ucrt64.haskell.packages.ghc912 = {
           inherit (packagePlatforms pkgs.pkgsCross.ucrt64.haskell.packages.ghc912)
             ghc
