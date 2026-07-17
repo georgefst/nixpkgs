@@ -601,476 +601,498 @@ let
   # Our Cabal compiler name
   haskellCompilerName = "ghc-${version}";
 
-in
+  # `self` is the GHC derivation below; used for passthru attributes that
+  # need to refer back to the derivation itself.
+  self = stdenv.mkDerivation (
+    {
+      pname = "${targetPrefix}ghc${variantSuffix}";
+      inherit version;
 
-stdenv.mkDerivation (
-  {
-    pname = "${targetPrefix}ghc${variantSuffix}";
-    inherit version;
+      # Useful as hadrianSettings often have spaces in them
+      __structuredAttrs = true;
 
-    # Useful as hadrianSettings often have spaces in them
-    __structuredAttrs = true;
+      src = ghcSrc;
 
-    src = ghcSrc;
+      enableParallelBuilding = true;
 
-    enableParallelBuilding = true;
+      postPatch = ''
+        patchShebangs --build .
+      '';
 
-    postPatch = ''
-      patchShebangs --build .
-    '';
+      # GHC is a bit confused on its cross terminology.
+      # TODO(@sternenseemann): investigate coreutils dependencies and pass absolute paths
+      preConfigure = ''
+        for env in $(env | grep '^TARGET_' | sed -E 's|\+?=.*||'); do
+          export "''${env#TARGET_}=''${!env}"
+        done
+        # No need for absolute paths since these tools only need to work during the build
+        export CC_STAGE0="$CC_FOR_BUILD"
+        export LD_STAGE0="$LD_FOR_BUILD"
+        export AR_STAGE0="$AR_FOR_BUILD"
 
-    # GHC is a bit confused on its cross terminology.
-    # TODO(@sternenseemann): investigate coreutils dependencies and pass absolute paths
-    preConfigure = ''
-      for env in $(env | grep '^TARGET_' | sed -E 's|\+?=.*||'); do
-        export "''${env#TARGET_}=''${!env}"
-      done
-      # No need for absolute paths since these tools only need to work during the build
-      export CC_STAGE0="$CC_FOR_BUILD"
-      export LD_STAGE0="$LD_FOR_BUILD"
-      export AR_STAGE0="$AR_FOR_BUILD"
-
-      # Stage0 (build->build) which builds stage 1
-      export GHC="${bootPkgs.ghc}/bin/ghc"
-      # GHC is a bit confused on its cross terminology, as these would normally be
-      # the *host* tools.
-      export CC="${toolPath "cc" targetCC}"
-      export CXX="${toolPath "c++" targetCC}"
-      # Use gold to work around https://sourceware.org/bugzilla/show_bug.cgi?id=16177
-      export LD="${toolPath "ld${lib.optionalString useLdGold ".gold"}" targetCC}"
-      export AS="${toolPath "as" targetCC}"
-      export AR="${toolPath "ar" targetCC}"
-      export NM="${toolPath "nm" targetCC}"
-      export RANLIB="${toolPath "ranlib" targetCC}"
-      export READELF="${toolPath "readelf" targetCC}"
-      export STRIP="${toolPath "strip" targetCC}"
-      export OBJDUMP="${toolPath "objdump" targetCC}"
-    ''
-    + lib.optionalString (stdenv.targetPlatform.linker == "cctools") ''
-      export OTOOL="${toolPath "otool" targetCC}"
-      export INSTALL_NAME_TOOL="${toolPath "install_name_tool" targetCC}"
-    ''
-    + lib.optionalString useLLVM ''
-      export LLC="${getToolExe buildTargetLlvmPackages.llvm "llc"}"
-      export OPT="${getToolExe buildTargetLlvmPackages.llvm "opt"}"
-    ''
-    # LLVMAS should be a "specific LLVM compatible assembler" which needs to understand
-    # assembly produced by LLVM. The easiest way to be sure is to use clang from the same
-    # version as llc and opt. Note that the naming chosen by GHC is misleading, clang can
-    # be used as an assembler, llvm-as converts IR into machine code.
-    + lib.optionalString (useLLVM && lib.versionAtLeast version "9.10") ''
-      export LLVMAS="${getToolExe buildTargetLlvmPackages.clang "clang"}"
-    ''
-    + lib.optionalString (useLLVM && stdenv.targetPlatform.isDarwin) ''
-      # LLVM backend on Darwin needs clang: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/codegens.html#llvm-code-generator-fllvm
-      # The executable we specify via $CLANG is used as an assembler (exclusively, it seems, but this isn't
-      # clarified in any user facing documentation). As such, it'll be called on assembly produced by $CC
-      # which usually comes from the darwin stdenv. To prevent a situation where $CLANG doesn't understand
-      # the assembly it is given, we need to make sure that it matches the LLVM version of $CC if possible.
-      # It is unclear (at the time of writing 2024-09-01)  whether $CC should match the LLVM version we use
-      # for llc and opt which would require using a custom darwin stdenv for targetCC.
-      # 2025-09-06: The existence of LLVMAS suggests that matching $CC is fine (correct?) here.
-      export CLANG="${
-        if targetCC.isClang then
-          toolPath "clang" targetCC
-        else
-          getToolExe buildTargetLlvmPackages.clang "clang"
-      }"
-    ''
-    # Haddock and sphinx need a working locale
-    + lib.optionalString (enableDocs || hasHaddock) (
+        # Stage0 (build->build) which builds stage 1
+        export GHC="${bootPkgs.ghc}/bin/ghc"
+        # GHC is a bit confused on its cross terminology, as these would normally be
+        # the *host* tools.
+        export CC="${toolPath "cc" targetCC}"
+        export CXX="${toolPath "c++" targetCC}"
+        # Use gold to work around https://sourceware.org/bugzilla/show_bug.cgi?id=16177
+        export LD="${toolPath "ld${lib.optionalString useLdGold ".gold"}" targetCC}"
+        export AS="${toolPath "as" targetCC}"
+        export AR="${toolPath "ar" targetCC}"
+        export NM="${toolPath "nm" targetCC}"
+        export RANLIB="${toolPath "ranlib" targetCC}"
+        export READELF="${toolPath "readelf" targetCC}"
+        export STRIP="${toolPath "strip" targetCC}"
+        export OBJDUMP="${toolPath "objdump" targetCC}"
       ''
-        export LANG="en_US.UTF-8"
+      + lib.optionalString (stdenv.targetPlatform.linker == "cctools") ''
+        export OTOOL="${toolPath "otool" targetCC}"
+        export INSTALL_NAME_TOOL="${toolPath "install_name_tool" targetCC}"
       ''
-      + lib.optionalString (stdenv.buildPlatform.libc == "glibc") ''
-        export LOCALE_ARCHIVE="${buildPackages.glibcLocales}/lib/locale/locale-archive"
+      + lib.optionalString useLLVM ''
+        export LLC="${getToolExe buildTargetLlvmPackages.llvm "llc"}"
+        export OPT="${getToolExe buildTargetLlvmPackages.llvm "opt"}"
       ''
-    )
-    + lib.optionalString (!stdenv.hostPlatform.isDarwin) ''
-      export NIX_LDFLAGS+=" -rpath $out/lib/ghc-${version}"
-    ''
-    + lib.optionalString stdenv.hostPlatform.isDarwin ''
-      export NIX_LDFLAGS+=" -no_dtrace_dof"
-
-      # GHC tries the host xattr /usr/bin/xattr by default which fails since it expects python to be 2.7
-      export XATTR=${lib.getBin xattr}/bin/xattr
-    ''
-    # If we are not using release tarballs, some files need to be generated using
-    # the boot script.
-    + lib.optionalString (rev != null) ''
-      echo ${version} > VERSION
-      echo ${rev} > GIT_COMMIT_ID
-      ./boot
-    ''
-    + lib.optionalString targetPlatform.useAndroidPrebuilt ''
-      sed -i -e '5i ,("armv7a-unknown-linux-androideabi", ("e-m:e-p:32:32-i64:64-v128:64:128-a:0:32-n32-S64", "cortex-a8", ""))' llvm-targets
-    ''
-    + lib.optionalString targetPlatform.isMusl ''
-      echo "patching llvm-targets for musl targets..."
-      echo "Cloning these existing '*-linux-gnu*' targets:"
-      grep linux-gnu llvm-targets | sed 's/^/  /'
-      echo "(go go gadget sed)"
-      sed -i 's,\(^.*linux-\)gnu\(.*\)$,\0\n\1musl\2,' llvm-targets
-      echo "llvm-targets now contains these '*-linux-musl*' targets:"
-      grep linux-musl llvm-targets | sed 's/^/  /'
-
-      echo "And now patching to preserve '-musleabi' as done with '-gnueabi'"
-      # (aclocal.m4 is actual source, but patch configure as well since we don't re-gen)
-      for x in configure aclocal.m4; do
-        substituteInPlace $x \
-          --replace '*-android*|*-gnueabi*)' \
-                    '*-android*|*-gnueabi*|*-musleabi*)'
-      done
-    ''
-    # Need to make writable EM_CACHE for emscripten. The path in EM_CACHE must be absolute.
-    # https://gitlab.haskell.org/ghc/ghc/-/wikis/javascript-backend#configure-fails-with-sub-word-sized-atomic-operations-not-available
-    + lib.optionalString targetPlatform.isGhcjs ''
-      export EM_CACHE="$(realpath $(mktemp -d emcache.XXXXXXXXXX))"
-      cp -Lr ${
-        targetCC # == emscripten
-      }/share/emscripten/cache/* "$EM_CACHE/"
-      chmod u+rwX -R "$EM_CACHE"
-    ''
-    + ''
-      hadrianFlags+=("-j$NIX_BUILD_CORES")
-    '';
-
-    ${if targetPlatform.isGhcjs then "configureScript" else null} = "emconfigure ./configure";
-    # GHC currently ships an edited config.sub so ghcjs is accepted which we can not rollback
-    ${if targetPlatform.isGhcjs then "dontUpdateAutotoolsGnuConfigScripts" else null} = true;
-
-    # TODO(@Ericson2314): Always pass "--target" and always prefix.
-    configurePlatforms = [
-      "build"
-      "host"
-    ]
-    ++ lib.optional (targetPlatform != hostPlatform) "target";
-
-    # `--with` flags for libraries needed for RTS linker
-    configureFlags = [
-      "--datadir=$doc/share/doc/ghc"
-    ]
-    # ghc 9.10 and later use c17 by default. we use gnu17 on darwin for older
-    # ghc versions to match this and fix build issues with newer clang.
-    ++ lib.optionals (hostPlatform.isDarwin && lib.versionOlder version "9.10") [
-      "CFLAGS=-std=gnu17"
-    ]
-    ++ lib.optionals enableTerminfo [
-      "--with-curses-includes=${lib.getDev targetLibs.ncurses}/include"
-      "--with-curses-libraries=${lib.getLib targetLibs.ncurses}/lib"
-    ]
-    ++ lib.optionals (libffi != null && !targetPlatform.isGhcjs) [
-      "--with-system-libffi"
-      "--with-ffi-includes=${targetLibs.libffi.dev}/include"
-      "--with-ffi-libraries=${targetLibs.libffi.out}/lib"
-    ]
-    ++ lib.optionals (!enableNativeBignum) [
-      "--with-gmp-includes=${targetLibs.gmp.dev}/include"
-      "--with-gmp-libraries=${targetLibs.gmp.out}/lib"
-    ]
-    ++
-      lib.optionals
-        (targetPlatform == hostPlatform && hostPlatform.libc != "glibc" && !targetPlatform.isWindows)
-        [
-          "--with-iconv-includes=${libiconv}/include"
-          "--with-iconv-libraries=${libiconv}/lib"
-        ]
-    ++ lib.optionals (targetPlatform != hostPlatform) [
-      "--enable-bootstrap-with-devel-snapshot"
-    ]
-    ++ lib.optionals useLdGold [
-      "CFLAGS=-fuse-ld=gold"
-      "CONF_GCC_LINKER_OPTS_STAGE1=-fuse-ld=gold"
-      "CONF_GCC_LINKER_OPTS_STAGE2=-fuse-ld=gold"
-    ]
-    ++ lib.optionals disableLargeAddressSpace [
-      "--disable-large-address-space"
-    ]
-    ++ lib.optionals enableDwarf [
-      "--enable-dwarf-unwind"
-      "--with-libdw-includes=${lib.getDev targetLibs.elfutils}/include"
-      "--with-libdw-libraries=${lib.getLib targetLibs.elfutils}/lib"
-    ]
-    ++ lib.optionals enableNuma [
-      "--enable-numa"
-      "--with-libnuma-includes=${lib.getDev targetLibs.numactl}/include"
-      "--with-libnuma-libraries=${lib.getLib targetLibs.numactl}/lib"
-    ]
-    ++ lib.optionals targetPlatform.isDarwin [
-      # Darwin uses llvm-ar. GHC will try to use `-L` with `ar` when it is `llvm-ar`
-      # but it doesn’t currently work because Cabal never uses `-L` on Darwin. See:
-      # https://gitlab.haskell.org/ghc/ghc/-/issues/23188
-      # https://github.com/haskell/cabal/issues/8882
-      "fp_cv_prog_ar_supports_dash_l=no"
-    ]
-    ++ lib.optionals enableUnregisterised [
-      "--enable-unregisterised"
-    ]
-    ++
-      lib.optionals
-        (stdenv.buildPlatform.isAarch64 && stdenv.buildPlatform.isMusl && lib.versionOlder version "9.12")
-        [
-          # The bootstrap binaries for aarch64 musl were built for the wrong triple.
-          # https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13182
-          "--enable-ignore-build-platform-mismatch"
-        ]
-    # Wasm toolchain flags, taken verbatim from ghc-wasm-meta's wasi-sdk setup
-    # hook: https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta
-    #
-    # We pass these at configure time (rather than as hadrian settings) so that
-    # they are also baked into the installed compiler's settings file and thus
-    # apply when the installed GHC compiles and links user code, not just
-    # during the build of GHC itself. Both the STAGE1 and STAGE2 variables are
-    # set since the final settings file is produced by the bindist's configure
-    # script (see preInstall).
-    ++ lib.optionals targetPlatform.isWasm (
-      let
-        ccOpts = [
-          # GHC's capi FFI wrappers perform implicit integer-pointer
-          # conversions, since e.g. clockid_t is a pointer type in wasilibc
-          # and GHC binds it as CUIntPtr (see GHC #20607). These are
-          # value-preserving at runtime on wasm32 (same bit width), but
-          # clang >= 15 treats -Wint-conversion as a hard error by default.
-          "-Wno-error=int-conversion"
-          # Optimisation and wasm feature baseline used by upstream.
-          "-O3"
-          "-mcpu=lime1"
-          "-mreference-types"
-          "-msimd128"
-          # With -msimd128, the RTS' bundled xxhash.h tries to use its wasm
-          # SIMD128 support, which requires SIMDe's arm_neon.h polyfill; with
-          # a multi-target clang, its __has_include(<arm_neon.h>) check picks
-          # up the real (and incompatible) ARM header from clang's resource
-          # directory instead. ghc-wasm-meta doesn't need this flag only
-          # because wasi-sdk's clang is built without the ARM target and thus
-          # lacks the header. Safe because the RTS never uses XXH3 on 32-bit
-          # platforms (see hashBuffer in rts/Hash.c).
-          "-DXXH_NO_XXH3"
-        ];
-        cxxOpts = [ "-fno-exceptions" ] ++ ccOpts;
-        linkerOpts = [
-          # --keep-section: preserve the custom sections that GHC's JSFFI
-          #   post-linker (post-link.mjs) and dynamic linker (dyld.mjs) rely on.
-          # --stack-first: place the shadow stack below the data sections so
-          #   that stack overflows trap instead of silently corrupting memory.
-          "-Wl,--error-limit=0,--keep-section=ghc_wasm_jsffi,--keep-section=target_features,--stack-first,--strip-debug"
-        ];
-      in
-      [
-        "CONF_CC_OPTS_STAGE1=${toString ccOpts}"
-        "CONF_CC_OPTS_STAGE2=${toString ccOpts}"
-        "CONF_CXX_OPTS_STAGE1=${toString cxxOpts}"
-        "CONF_CXX_OPTS_STAGE2=${toString cxxOpts}"
-        "CONF_GCC_LINKER_OPTS_STAGE1=${toString linkerOpts}"
-        "CONF_GCC_LINKER_OPTS_STAGE2=${toString linkerOpts}"
-      ]
-    );
-
-    # Make sure we never relax`$PATH` and hooks support for compatibility.
-    strictDeps = true;
-
-    # Don’t add -liconv to LDFLAGS automatically so that GHC will add it itself.
-    dontAddExtraLibs = true;
-
-    nativeBuildInputs = [
-      autoreconfHook
-      perl
-      hadrian
-      bootPkgs.alex
-      bootPkgs.happy
-      bootPkgs.hscolour
-      # Python is used in a few scripts invoked by hadrian to generate e.g. rts headers.
-      python3
-      # Tool used to update GHC's settings file in postInstall
-      bootPkgs.ghc-settings-edit
-    ]
-    ++ lib.optionals (stdenv.hostPlatform.isDarwin && stdenv.hostPlatform.isAarch64) [
-      autoSignDarwinBinariesHook
-    ]
-    ++ lib.optionals enableDocs [
-      sphinx
-    ];
-
-    # For building runtime libs
-    depsBuildTarget = toolsForTarget;
-    # Everything the stage0 compiler needs to build stage1: CC, bintools, extra libs.
-    # See also GHC, {CC,LD,AR}_STAGE0 in preConfigure.
-    depsBuildBuild = [
-      # N.B. We do not declare bootPkgs.ghc in any of the stdenv.mkDerivation
-      # dependency lists to prevent the bintools setup hook from adding ghc's
-      # lib directory to the linker flags. Instead we tell configure about it
-      # via the GHC environment variable.
-      buildCC
-      # stage0 builds terminfo unconditionally, so we always need ncurses
-      ncurses
-    ]
-    # Only needed when hadrian-headers-hack.patch (see above) is applied: the
-    # patch stops hadrian from passing the (target) libffi/gmp directories to
-    # Stage0, so Stage0 has to find the host libraries via the normal setup
-    # hooks instead. Keep the condition in sync with the patch's; builds not
-    # applying the patch must not gain these dependencies, as that would
-    # needlessly change their derivations (breaking cache hits).
-    ++ lib.optionals (stdenv.targetPlatform.isWasm && lib.versionAtLeast version "9.12") (
-      lib.optionals (!enableNativeBignum) [
-        gmp
-      ]
-      ++ lib.optionals (libffi != null) [
-        # TODO(@AlexandreTunstall,@alexfmpe,@sternenseemann): revisit w.r.t. libffi handling in GHC >= 10
-        libffi
-      ]
-    );
-
-    # Prevent stage0 ghc from leaking into the final result. This was an issue
-    # with GHC 9.6.
-    disallowedReferences = [
-      bootPkgs.ghc
-    ];
-
-    buildInputs = [ bash ] ++ (libDeps hostPlatform);
-
-    # stage0:ghc (i.e. stage1) doesn't need to link against libnuma, so it's target specific
-    depsTargetTarget = map lib.getDev (
-      libDeps targetPlatform ++ lib.optionals enableNuma [ targetLibs.numactl ]
-    );
-    depsTargetTargetPropagated = map (lib.getOutput "out") (
-      libDeps targetPlatform ++ lib.optionals enableNuma [ targetLibs.numactl ]
-    );
-
-    hadrianFlags = [
-      "--flavour=${ghcFlavour}"
-      "--bignum=${if enableNativeBignum then "native" else "gmp"}"
-      "--docs=${if enableDocs then "no-sphinx-pdfs" else "no-sphinx"}"
-    ]
-    ++ lib.optionals (lib.versionAtLeast version "9.8") [
-      # In 9.14 this will be default with release flavour.
-      # See https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13444
-      "--hash-unit-ids"
-    ]
-    ++ hadrianSettings;
-
-    buildPhase = ''
-      runHook preBuild
-
-      echo "hadrianFlags: ''${hadrianFlags[@]}"
-
-      # We need to go via the bindist for installing
-      hadrian "''${hadrianFlags[@]}" binary-dist-dir
-
-      runHook postBuild
-    '';
-
-    # required, because otherwise all symbols from HSffi.o are stripped, and
-    # that in turn causes GHCi to abort
-    stripDebugFlags = [ "-S" ] ++ lib.optional (!targetPlatform.isDarwin) "--keep-file-symbols";
-
-    checkTarget = "test";
-
-    hardeningDisable = [
-      "format"
-    ];
-
-    # big-parallel allows us to build with more than 2 cores on
-    # Hydra which already warrants a significant speedup
-    requiredSystemFeatures = [ "big-parallel" ];
-
-    outputs = [
-      "out"
-      "doc"
-    ];
-
-    # We need to configure the bindist *again* before installing
-    # https://gitlab.haskell.org/ghc/ghc/-/issues/22058
-    # TODO(@sternenseemann): it would be nice if the bindist could be an intermediate
-    # derivation, but since it is > 2GB even on x86_64-linux, not a good idea?
-    preInstall = ''
-      pushd _build/bindist/*
-
-      $configureScript "''${configureFlags[@]}"
-    '';
-
-    postInstall = ''
-      # leave bindist directory
-      popd
-
-      settingsFile="$out/lib/${targetPrefix}${haskellCompilerName}/lib/settings"
-
-      # Make the installed GHC use the host->target tools.
-      ghc-settings-edit "$settingsFile" \
-        "C compiler command" "${toolPath "cc" installCC}" \
-        "Haskell CPP command" "${toolPath "cc" installCC}" \
-        "C++ compiler command" "${toolPath "c++" installCC}" \
-        "ld command" "${toolPath "ld${lib.optionalString useLdGold ".gold"}" installCC}" \
-        "Merge objects command" "${toolPath "ld${lib.optionalString useLdGold ".gold"}" installCC}" \
-        "ar command" "${toolPath "ar" installCC}" \
-        "ranlib command" "${toolPath "ranlib" installCC}"
-    ''
-    + lib.optionalString (stdenv.targetPlatform.linker == "cctools") ''
-      ghc-settings-edit "$settingsFile" \
-        "otool command" "${toolPath "otool" installCC}" \
-        "install_name_tool command" "${toolPath "install_name_tool" installCC}"
-    ''
-    + lib.optionalString useLLVM ''
-      ghc-settings-edit "$settingsFile" \
-        "LLVM llc command" "${getToolExe llvmPackages.llvm "llc"}" \
-        "LLVM opt command" "${getToolExe llvmPackages.llvm "opt"}"
-    ''
-    # See comment for LLVMAS in preConfigure
-    + lib.optionalString (useLLVM && lib.versionAtLeast version "9.10") ''
-      ghc-settings-edit "$settingsFile" \
-        "LLVM llvm-as command" "${getToolExe llvmPackages.clang "clang"}"
-    ''
-    + lib.optionalString (useLLVM && stdenv.targetPlatform.isDarwin) ''
-      ghc-settings-edit "$settingsFile" \
-        "LLVM clang command" "${
-          # See comment for CLANG in preConfigure
-          if installCC.isClang then toolPath "clang" installCC else getToolExe llvmPackages.clang "clang"
+      # LLVMAS should be a "specific LLVM compatible assembler" which needs to understand
+      # assembly produced by LLVM. The easiest way to be sure is to use clang from the same
+      # version as llc and opt. Note that the naming chosen by GHC is misleading, clang can
+      # be used as an assembler, llvm-as converts IR into machine code.
+      + lib.optionalString (useLLVM && lib.versionAtLeast version "9.10") ''
+        export LLVMAS="${getToolExe buildTargetLlvmPackages.clang "clang"}"
+      ''
+      + lib.optionalString (useLLVM && stdenv.targetPlatform.isDarwin) ''
+        # LLVM backend on Darwin needs clang: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/codegens.html#llvm-code-generator-fllvm
+        # The executable we specify via $CLANG is used as an assembler (exclusively, it seems, but this isn't
+        # clarified in any user facing documentation). As such, it'll be called on assembly produced by $CC
+        # which usually comes from the darwin stdenv. To prevent a situation where $CLANG doesn't understand
+        # the assembly it is given, we need to make sure that it matches the LLVM version of $CC if possible.
+        # It is unclear (at the time of writing 2024-09-01)  whether $CC should match the LLVM version we use
+        # for llc and opt which would require using a custom darwin stdenv for targetCC.
+        # 2025-09-06: The existence of LLVMAS suggests that matching $CC is fine (correct?) here.
+        export CLANG="${
+          if targetCC.isClang then
+            toolPath "clang" targetCC
+          else
+            getToolExe buildTargetLlvmPackages.clang "clang"
         }"
-    ''
-    + lib.optionalString stdenv.targetPlatform.isWindows ''
-      ghc-settings-edit "$settingsFile" \
-      "windres command" "${toolPath "windres" installCC}"
-    ''
-    + lib.optionalString (stdenv.targetPlatform.isGhcjs && lib.versionOlder version "9.12") ''
-      ghc-settings-edit "$settingsFile" \
-        "JavaScript CPP command" "${toolPath "cc" installCC}"
-      ghc-settings-edit "$settingsFile" \
-        "JavaScript CPP flags" "-E -CC -Wno-unicode -nostdinc"
-    ''
-    + ''
+      ''
+      # Haddock and sphinx need a working locale
+      + lib.optionalString (enableDocs || hasHaddock) (
+        ''
+          export LANG="en_US.UTF-8"
+        ''
+        + lib.optionalString (stdenv.buildPlatform.libc == "glibc") ''
+          export LOCALE_ARCHIVE="${buildPackages.glibcLocales}/lib/locale/locale-archive"
+        ''
+      )
+      + lib.optionalString (!stdenv.hostPlatform.isDarwin) ''
+        export NIX_LDFLAGS+=" -rpath $out/lib/ghc-${version}"
+      ''
+      + lib.optionalString stdenv.hostPlatform.isDarwin ''
+        export NIX_LDFLAGS+=" -no_dtrace_dof"
 
-      # Install the bash completion file.
-      install -Dm 644 utils/completion/ghc.bash $out/share/bash-completion/completions/${targetPrefix}ghc
-    '';
+        # GHC tries the host xattr /usr/bin/xattr by default which fails since it expects python to be 2.7
+        export XATTR=${lib.getBin xattr}/bin/xattr
+      ''
+      # If we are not using release tarballs, some files need to be generated using
+      # the boot script.
+      + lib.optionalString (rev != null) ''
+        echo ${version} > VERSION
+        echo ${rev} > GIT_COMMIT_ID
+        ./boot
+      ''
+      + lib.optionalString targetPlatform.useAndroidPrebuilt ''
+        sed -i -e '5i ,("armv7a-unknown-linux-androideabi", ("e-m:e-p:32:32-i64:64-v128:64:128-a:0:32-n32-S64", "cortex-a8", ""))' llvm-targets
+      ''
+      + lib.optionalString targetPlatform.isMusl ''
+        echo "patching llvm-targets for musl targets..."
+        echo "Cloning these existing '*-linux-gnu*' targets:"
+        grep linux-gnu llvm-targets | sed 's/^/  /'
+        echo "(go go gadget sed)"
+        sed -i 's,\(^.*linux-\)gnu\(.*\)$,\0\n\1musl\2,' llvm-targets
+        echo "llvm-targets now contains these '*-linux-musl*' targets:"
+        grep linux-musl llvm-targets | sed 's/^/  /'
 
-    passthru = {
-      inherit bootPkgs targetPrefix haskellCompilerName;
+        echo "And now patching to preserve '-musleabi' as done with '-gnueabi'"
+        # (aclocal.m4 is actual source, but patch configure as well since we don't re-gen)
+        for x in configure aclocal.m4; do
+          substituteInPlace $x \
+            --replace '*-android*|*-gnueabi*)' \
+                      '*-android*|*-gnueabi*|*-musleabi*)'
+        done
+      ''
+      # Need to make writable EM_CACHE for emscripten. The path in EM_CACHE must be absolute.
+      # https://gitlab.haskell.org/ghc/ghc/-/wikis/javascript-backend#configure-fails-with-sub-word-sized-atomic-operations-not-available
+      + lib.optionalString targetPlatform.isGhcjs ''
+        export EM_CACHE="$(realpath $(mktemp -d emcache.XXXXXXXXXX))"
+        cp -Lr ${
+          targetCC # == emscripten
+        }/share/emscripten/cache/* "$EM_CACHE/"
+        chmod u+rwX -R "$EM_CACHE"
+      ''
+      + ''
+        hadrianFlags+=("-j$NIX_BUILD_CORES")
+      '';
 
-      inherit llvmPackages;
-      inherit enableShared;
-      inherit hasHaddock;
+      ${if targetPlatform.isGhcjs then "configureScript" else null} = "emconfigure ./configure";
+      # GHC currently ships an edited config.sub so ghcjs is accepted which we can not rollback
+      ${if targetPlatform.isGhcjs then "dontUpdateAutotoolsGnuConfigScripts" else null} = true;
 
-      # Expose hadrian used for bootstrapping, for debugging purposes
-      inherit hadrian;
+      # TODO(@Ericson2314): Always pass "--target" and always prefix.
+      configurePlatforms = [
+        "build"
+        "host"
+      ]
+      ++ lib.optional (targetPlatform != hostPlatform) "target";
 
-      bootstrapAvailable = lib.meta.availableOn stdenv.buildPlatform bootPkgs.ghc;
-    };
+      # `--with` flags for libraries needed for RTS linker
+      configureFlags = [
+        "--datadir=$doc/share/doc/ghc"
+      ]
+      # ghc 9.10 and later use c17 by default. we use gnu17 on darwin for older
+      # ghc versions to match this and fix build issues with newer clang.
+      ++ lib.optionals (hostPlatform.isDarwin && lib.versionOlder version "9.10") [
+        "CFLAGS=-std=gnu17"
+      ]
+      ++ lib.optionals enableTerminfo [
+        "--with-curses-includes=${lib.getDev targetLibs.ncurses}/include"
+        "--with-curses-libraries=${lib.getLib targetLibs.ncurses}/lib"
+      ]
+      ++ lib.optionals (libffi != null && !targetPlatform.isGhcjs) [
+        "--with-system-libffi"
+        "--with-ffi-includes=${targetLibs.libffi.dev}/include"
+        "--with-ffi-libraries=${targetLibs.libffi.out}/lib"
+      ]
+      ++ lib.optionals (!enableNativeBignum) [
+        "--with-gmp-includes=${targetLibs.gmp.dev}/include"
+        "--with-gmp-libraries=${targetLibs.gmp.out}/lib"
+      ]
+      ++
+        lib.optionals
+          (targetPlatform == hostPlatform && hostPlatform.libc != "glibc" && !targetPlatform.isWindows)
+          [
+            "--with-iconv-includes=${libiconv}/include"
+            "--with-iconv-libraries=${libiconv}/lib"
+          ]
+      ++ lib.optionals (targetPlatform != hostPlatform) [
+        "--enable-bootstrap-with-devel-snapshot"
+      ]
+      ++ lib.optionals useLdGold [
+        "CFLAGS=-fuse-ld=gold"
+        "CONF_GCC_LINKER_OPTS_STAGE1=-fuse-ld=gold"
+        "CONF_GCC_LINKER_OPTS_STAGE2=-fuse-ld=gold"
+      ]
+      ++ lib.optionals disableLargeAddressSpace [
+        "--disable-large-address-space"
+      ]
+      ++ lib.optionals enableDwarf [
+        "--enable-dwarf-unwind"
+        "--with-libdw-includes=${lib.getDev targetLibs.elfutils}/include"
+        "--with-libdw-libraries=${lib.getLib targetLibs.elfutils}/lib"
+      ]
+      ++ lib.optionals enableNuma [
+        "--enable-numa"
+        "--with-libnuma-includes=${lib.getDev targetLibs.numactl}/include"
+        "--with-libnuma-libraries=${lib.getLib targetLibs.numactl}/lib"
+      ]
+      ++ lib.optionals targetPlatform.isDarwin [
+        # Darwin uses llvm-ar. GHC will try to use `-L` with `ar` when it is `llvm-ar`
+        # but it doesn’t currently work because Cabal never uses `-L` on Darwin. See:
+        # https://gitlab.haskell.org/ghc/ghc/-/issues/23188
+        # https://github.com/haskell/cabal/issues/8882
+        "fp_cv_prog_ar_supports_dash_l=no"
+      ]
+      ++ lib.optionals enableUnregisterised [
+        "--enable-unregisterised"
+      ]
+      ++
+        lib.optionals
+          (stdenv.buildPlatform.isAarch64 && stdenv.buildPlatform.isMusl && lib.versionOlder version "9.12")
+          [
+            # The bootstrap binaries for aarch64 musl were built for the wrong triple.
+            # https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13182
+            "--enable-ignore-build-platform-mismatch"
+          ]
+      # Wasm toolchain flags, taken verbatim from ghc-wasm-meta's wasi-sdk setup
+      # hook: https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta
+      #
+      # We pass these at configure time (rather than as hadrian settings) so that
+      # they are also baked into the installed compiler's settings file and thus
+      # apply when the installed GHC compiles and links user code, not just
+      # during the build of GHC itself. Both the STAGE1 and STAGE2 variables are
+      # set since the final settings file is produced by the bindist's configure
+      # script (see preInstall).
+      ++ lib.optionals targetPlatform.isWasm (
+        let
+          ccOpts = [
+            # GHC's capi FFI wrappers perform implicit integer-pointer
+            # conversions, since e.g. clockid_t is a pointer type in wasilibc
+            # and GHC binds it as CUIntPtr (see GHC #20607). These are
+            # value-preserving at runtime on wasm32 (same bit width), but
+            # clang >= 15 treats -Wint-conversion as a hard error by default.
+            "-Wno-error=int-conversion"
+            # Optimisation and wasm feature baseline used by upstream.
+            "-O3"
+            "-mcpu=lime1"
+            "-mreference-types"
+            "-msimd128"
+            # With -msimd128, the RTS' bundled xxhash.h tries to use its wasm
+            # SIMD128 support, which requires SIMDe's arm_neon.h polyfill; with
+            # a multi-target clang, its __has_include(<arm_neon.h>) check picks
+            # up the real (and incompatible) ARM header from clang's resource
+            # directory instead. ghc-wasm-meta doesn't need this flag only
+            # because wasi-sdk's clang is built without the ARM target and thus
+            # lacks the header. Safe because the RTS never uses XXH3 on 32-bit
+            # platforms (see hashBuffer in rts/Hash.c).
+            "-DXXH_NO_XXH3"
+          ];
+          cxxOpts = [ "-fno-exceptions" ] ++ ccOpts;
+          linkerOpts = [
+            # --keep-section: preserve the custom sections that GHC's JSFFI
+            #   post-linker (post-link.mjs) and dynamic linker (dyld.mjs) rely on.
+            # --stack-first: place the shadow stack below the data sections so
+            #   that stack overflows trap instead of silently corrupting memory.
+            "-Wl,--error-limit=0,--keep-section=ghc_wasm_jsffi,--keep-section=target_features,--stack-first,--strip-debug"
+          ];
+        in
+        [
+          "CONF_CC_OPTS_STAGE1=${toString ccOpts}"
+          "CONF_CC_OPTS_STAGE2=${toString ccOpts}"
+          "CONF_CXX_OPTS_STAGE1=${toString cxxOpts}"
+          "CONF_CXX_OPTS_STAGE2=${toString cxxOpts}"
+          "CONF_GCC_LINKER_OPTS_STAGE1=${toString linkerOpts}"
+          "CONF_GCC_LINKER_OPTS_STAGE2=${toString linkerOpts}"
+        ]
+      );
 
-    meta = {
-      homepage = "http://haskell.org/ghc";
-      description = "Glasgow Haskell Compiler";
-      maintainers = with lib.maintainers; [
-        guibou
+      # Make sure we never relax`$PATH` and hooks support for compatibility.
+      strictDeps = true;
+
+      # Don’t add -liconv to LDFLAGS automatically so that GHC will add it itself.
+      dontAddExtraLibs = true;
+
+      nativeBuildInputs = [
+        autoreconfHook
+        perl
+        hadrian
+        bootPkgs.alex
+        bootPkgs.happy
+        bootPkgs.hscolour
+        # Python is used in a few scripts invoked by hadrian to generate e.g. rts headers.
+        python3
+        # Tool used to update GHC's settings file in postInstall
+        bootPkgs.ghc-settings-edit
+      ]
+      ++ lib.optionals (stdenv.hostPlatform.isDarwin && stdenv.hostPlatform.isAarch64) [
+        autoSignDarwinBinariesHook
+      ]
+      ++ lib.optionals enableDocs [
+        sphinx
       ];
-      teams = [ lib.teams.haskell ];
-      timeout = 24 * 3600;
-      platforms = lib.platforms.all;
-      inherit (bootPkgs.ghc.meta) license;
-    };
 
-    dontStrip = targetPlatform.useAndroidPrebuilt || targetPlatform.isWasm;
-  }
-  // lib.optionalAttrs targetPlatform.useAndroidPrebuilt {
-    dontPatchELF = true;
-    noAuditTmpdir = true;
-  }
-)
+      # For building runtime libs
+      depsBuildTarget = toolsForTarget;
+      # Everything the stage0 compiler needs to build stage1: CC, bintools, extra libs.
+      # See also GHC, {CC,LD,AR}_STAGE0 in preConfigure.
+      depsBuildBuild = [
+        # N.B. We do not declare bootPkgs.ghc in any of the stdenv.mkDerivation
+        # dependency lists to prevent the bintools setup hook from adding ghc's
+        # lib directory to the linker flags. Instead we tell configure about it
+        # via the GHC environment variable.
+        buildCC
+        # stage0 builds terminfo unconditionally, so we always need ncurses
+        ncurses
+      ]
+      # Only needed when hadrian-headers-hack.patch (see above) is applied: the
+      # patch stops hadrian from passing the (target) libffi/gmp directories to
+      # Stage0, so Stage0 has to find the host libraries via the normal setup
+      # hooks instead. Keep the condition in sync with the patch's; builds not
+      # applying the patch must not gain these dependencies, as that would
+      # needlessly change their derivations (breaking cache hits).
+      ++ lib.optionals (stdenv.targetPlatform.isWasm && lib.versionAtLeast version "9.12") (
+        lib.optionals (!enableNativeBignum) [
+          gmp
+        ]
+        ++ lib.optionals (libffi != null) [
+          # TODO(@AlexandreTunstall,@alexfmpe,@sternenseemann): revisit w.r.t. libffi handling in GHC >= 10
+          libffi
+        ]
+      );
+
+      # Prevent stage0 ghc from leaking into the final result. This was an issue
+      # with GHC 9.6.
+      disallowedReferences = [
+        bootPkgs.ghc
+      ];
+
+      buildInputs = [ bash ] ++ (libDeps hostPlatform);
+
+      # stage0:ghc (i.e. stage1) doesn't need to link against libnuma, so it's target specific
+      depsTargetTarget = map lib.getDev (
+        libDeps targetPlatform ++ lib.optionals enableNuma [ targetLibs.numactl ]
+      );
+      depsTargetTargetPropagated = map (lib.getOutput "out") (
+        libDeps targetPlatform ++ lib.optionals enableNuma [ targetLibs.numactl ]
+      );
+
+      hadrianFlags = [
+        "--flavour=${ghcFlavour}"
+        "--bignum=${if enableNativeBignum then "native" else "gmp"}"
+        "--docs=${if enableDocs then "no-sphinx-pdfs" else "no-sphinx"}"
+      ]
+      ++ lib.optionals (lib.versionAtLeast version "9.8") [
+        # In 9.14 this will be default with release flavour.
+        # See https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13444
+        "--hash-unit-ids"
+      ]
+      ++ hadrianSettings;
+
+      buildPhase = ''
+        runHook preBuild
+
+        echo "hadrianFlags: ''${hadrianFlags[@]}"
+
+        # We need to go via the bindist for installing
+        hadrian "''${hadrianFlags[@]}" binary-dist-dir
+
+        runHook postBuild
+      '';
+
+      # required, because otherwise all symbols from HSffi.o are stripped, and
+      # that in turn causes GHCi to abort
+      stripDebugFlags = [ "-S" ] ++ lib.optional (!targetPlatform.isDarwin) "--keep-file-symbols";
+
+      checkTarget = "test";
+
+      hardeningDisable = [
+        "format"
+      ];
+
+      # big-parallel allows us to build with more than 2 cores on
+      # Hydra which already warrants a significant speedup
+      requiredSystemFeatures = [ "big-parallel" ];
+
+      outputs = [
+        "out"
+        "doc"
+      ];
+
+      # We need to configure the bindist *again* before installing
+      # https://gitlab.haskell.org/ghc/ghc/-/issues/22058
+      # TODO(@sternenseemann): it would be nice if the bindist could be an intermediate
+      # derivation, but since it is > 2GB even on x86_64-linux, not a good idea?
+      preInstall = ''
+        pushd _build/bindist/*
+
+        $configureScript "''${configureFlags[@]}"
+      '';
+
+      postInstall = ''
+        # leave bindist directory
+        popd
+
+        settingsFile="$out/lib/${targetPrefix}${haskellCompilerName}/lib/settings"
+
+        # Make the installed GHC use the host->target tools.
+        ghc-settings-edit "$settingsFile" \
+          "C compiler command" "${toolPath "cc" installCC}" \
+          "Haskell CPP command" "${toolPath "cc" installCC}" \
+          "C++ compiler command" "${toolPath "c++" installCC}" \
+          "ld command" "${toolPath "ld${lib.optionalString useLdGold ".gold"}" installCC}" \
+          "Merge objects command" "${toolPath "ld${lib.optionalString useLdGold ".gold"}" installCC}" \
+          "ar command" "${toolPath "ar" installCC}" \
+          "ranlib command" "${toolPath "ranlib" installCC}"
+      ''
+      + lib.optionalString (stdenv.targetPlatform.linker == "cctools") ''
+        ghc-settings-edit "$settingsFile" \
+          "otool command" "${toolPath "otool" installCC}" \
+          "install_name_tool command" "${toolPath "install_name_tool" installCC}"
+      ''
+      + lib.optionalString useLLVM ''
+        ghc-settings-edit "$settingsFile" \
+          "LLVM llc command" "${getToolExe llvmPackages.llvm "llc"}" \
+          "LLVM opt command" "${getToolExe llvmPackages.llvm "opt"}"
+      ''
+      # See comment for LLVMAS in preConfigure
+      + lib.optionalString (useLLVM && lib.versionAtLeast version "9.10") ''
+        ghc-settings-edit "$settingsFile" \
+          "LLVM llvm-as command" "${getToolExe llvmPackages.clang "clang"}"
+      ''
+      + lib.optionalString (useLLVM && stdenv.targetPlatform.isDarwin) ''
+        ghc-settings-edit "$settingsFile" \
+          "LLVM clang command" "${
+            # See comment for CLANG in preConfigure
+            if installCC.isClang then toolPath "clang" installCC else getToolExe llvmPackages.clang "clang"
+          }"
+      ''
+      + lib.optionalString stdenv.targetPlatform.isWindows ''
+        ghc-settings-edit "$settingsFile" \
+        "windres command" "${toolPath "windres" installCC}"
+      ''
+      + lib.optionalString (stdenv.targetPlatform.isGhcjs && lib.versionOlder version "9.12") ''
+        ghc-settings-edit "$settingsFile" \
+          "JavaScript CPP command" "${toolPath "cc" installCC}"
+        ghc-settings-edit "$settingsFile" \
+          "JavaScript CPP flags" "-E -CC -Wno-unicode -nostdinc"
+      ''
+      + ''
+
+        # Install the bash completion file.
+        install -Dm 644 utils/completion/ghc.bash $out/share/bash-completion/completions/${targetPrefix}ghc
+      '';
+
+      passthru = {
+        inherit bootPkgs targetPrefix haskellCompilerName;
+
+        inherit llvmPackages;
+        inherit enableShared;
+        inherit hasHaddock;
+
+        # Expose hadrian used for bootstrapping, for debugging purposes
+        inherit hadrian;
+
+        bootstrapAvailable = lib.meta.availableOn stdenv.buildPlatform bootPkgs.ghc;
+      }
+      // lib.optionalAttrs (targetPrefix != "") {
+        # Cabal locates ghc-pkg, hsc2hs, haddock etc. by searching for
+        # *unprefixed* program names next to the configured compiler (ignoring
+        # e.g. --with-hc-pkg's location when guessing the remaining tools),
+        # which never matches a cross GHC's target-prefixed binaries; it then
+        # falls back to whatever it finds on $PATH, e.g. a native ghc-pkg.
+        # Point cabal at --with-compiler=${ghc.unprefixed}/bin/ghc to make its
+        # guessing work. Deliberately a separate store path, to be kept off
+        # $PATH where the unprefixed names could shadow a native GHC.
+        # TODO: report cabal's unprefixed tool-guessing (it ignores
+        # --with-hc-pkg when locating sibling tools) upstream and link the
+        # issue here.
+        unprefixed = buildPackages.runCommand "${targetPrefix}ghc-${version}-unprefixed" { } ''
+          mkdir -p $out/bin
+          for tool in ${self}/bin/${targetPrefix}*; do
+            ln -s "$tool" "$out/bin/''${tool##*/${targetPrefix}}"
+          done
+        '';
+      };
+
+      meta = {
+        homepage = "http://haskell.org/ghc";
+        description = "Glasgow Haskell Compiler";
+        maintainers = with lib.maintainers; [
+          guibou
+        ];
+        teams = [ lib.teams.haskell ];
+        timeout = 24 * 3600;
+        platforms = lib.platforms.all;
+        inherit (bootPkgs.ghc.meta) license;
+      };
+
+      dontStrip = targetPlatform.useAndroidPrebuilt || targetPlatform.isWasm;
+    }
+    // lib.optionalAttrs targetPlatform.useAndroidPrebuilt {
+      dontPatchELF = true;
+      noAuditTmpdir = true;
+    }
+  );
+
+in
+self
