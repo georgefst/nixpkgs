@@ -1598,6 +1598,10 @@ with haskellLib;
   # 2026-06-28: allow QuickCheck 2.16 (upstream currently bound to 2.18)
   # https://github.com/haskell-servant/servant/pull/1875 # krank:ignore-line
   servant-auth-client = doJailbreak super.servant-auth-client;
+
+  # 2026-07-17: allow QuickCheck 2.16 (test suite only)
+  # https://github.com/bflyblue/servant-event-stream/issues
+  servant-event-stream = doJailbreak super.servant-event-stream;
   servant-auth-server = doJailbreak super.servant-auth-server;
 
   # 2026-06-28: allow doctest 0.25
