@@ -271,6 +271,21 @@ stdenvNoCC.mkDerivation {
       basename=$(basename "${if exeSuffix != "" then "\${variant%${exeSuffix}}" else "$variant"}")
       wrap $basename ${./ld-wrapper.sh} $variant
     done
+  ''
+
+  # For wasm targets, clang does not look up ${targetPrefix}ld like it does
+  # for other targets, but ${targetPrefix}wasm-ld and wasm-ld (in its program
+  # search path and $PATH), so the wrapped ld above is invisible to it. Wrap
+  # wasm-ld under the name clang searches for: this makes linking work in any
+  # environment (the cc wrapper prepends this directory to clang's $PATH; no
+  # further environment cooperation is needed) and routes wasm links through
+  # the regular ld wrapper machinery like on every other platform. Note that
+  # the resulting basename still contains "wasm-ld", which LLD's argv[0]
+  # dispatch requires.
+  + optionalString targetPlatform.isWasm ''
+    if [ -e $ldPath/${targetPrefix}wasm-ld${exeSuffix} ]; then
+      wrap ${targetPrefix}wasm-ld ${./ld-wrapper.sh} $ldPath/${targetPrefix}wasm-ld${exeSuffix}
+    fi
   '';
 
   strictDeps = true;
@@ -419,6 +434,19 @@ stdenvNoCC.mkDerivation {
       substituteAll ${./add-hardening.sh} $out/nix-support/add-hardening.sh
       substituteAll ${../wrapper-common/utils.bash} $out/nix-support/utils.bash
       substituteAll ${../wrapper-common/darwin-sdk-setup.bash} $out/nix-support/darwin-sdk-setup.bash
+    ''
+
+    ###
+    ### Disable the ld wrapper's automatic -rpath injection for wasm targets
+    ###
+    # rpath is an ELF concept that has no equivalent for wasm shared
+    # libraries: wasm-ld encodes -rpath arguments as WASM_DYLINK_RUNTIME_PATH
+    # entries in the dylink.0 custom section, which no wasm dynamic linker we
+    # care about consumes (GHC's dyld.mjs as of 9.14 even rejects files
+    # containing them), while needlessly embedding store paths into every
+    # shared library.
+    + optionalString targetPlatform.isWasm ''
+      echo 'export NIX_DONT_SET_RPATH_${suffixSalt}=1' >> $out/nix-support/add-flags.sh
     ''
 
     ###
