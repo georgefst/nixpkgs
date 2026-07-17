@@ -837,15 +837,21 @@ let
             "-mcpu=lime1"
             "-mreference-types"
             "-msimd128"
-            # With -msimd128, the RTS' bundled xxhash.h tries to use its wasm
-            # SIMD128 support, which requires SIMDe's arm_neon.h polyfill; with
-            # a multi-target clang, its __has_include(<arm_neon.h>) check picks
-            # up the real (and incompatible) ARM header from clang's resource
-            # directory instead. ghc-wasm-meta doesn't need this flag only
-            # because wasi-sdk's clang is built without the ARM target and thus
-            # lacks the header. Safe because the RTS never uses XXH3 on 32-bit
-            # platforms (see hashBuffer in rts/Hash.c).
-            "-DXXH_NO_XXH3"
+            # With -msimd128, xxhash tries to use its wasm SIMD128 support,
+            # which requires SIMDe's arm_neon.h polyfill; with a multi-target
+            # clang, its __has_include(<arm_neon.h>) check picks up the real
+            # (and incompatible) ARM header from clang's resource directory
+            # instead. ghc-wasm-meta doesn't need this flag only because
+            # wasi-sdk's clang is built without the ARM target and thus lacks
+            # the header. Overriding the include sniffing makes xxhash fall
+            # back to its scalar implementation, both in the RTS' bundled copy
+            # and in copies vendored by user packages (e.g. hashable, whose
+            # headers require the XXH3 API and thus break with the more obvious
+            # -DXXH_NO_XXH3).
+            # TODO: report upstream to xxhash (and GHC): with a multi-target
+            # clang, __wasm_simd128__ + __has_include(<arm_neon.h>) selects
+            # the SIMDe path against the real ARM header.
+            "-DXXH_HAS_INCLUDE(x)=0"
           ];
           cxxOpts = [ "-fno-exceptions" ] ++ ccOpts;
           linkerOpts = [
