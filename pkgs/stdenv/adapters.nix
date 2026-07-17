@@ -94,7 +94,7 @@ rec {
           else
             (mkDerivationSuper args).overrideAttrs (
               args:
-              (
+              lib.optionalAttrs (!(args.dontAddStaticLinkFlags or false)) (
                 if (args ? NIX_CFLAGS_LINK) then
                   lib.warn
                     (

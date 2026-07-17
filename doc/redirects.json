@@ -1193,6 +1193,9 @@
   "var-stdenv-dontAddStaticConfigureFlags": [
     "index.html#var-stdenv-dontAddStaticConfigureFlags"
   ],
+  "var-stdenv-dontAddStaticLinkFlags": [
+    "index.html#var-stdenv-dontAddStaticLinkFlags"
+  ],
   "var-stdenv-dontAddDisableDepTrack": [
     "index.html#var-stdenv-dontAddDisableDepTrack"
   ],

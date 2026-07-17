@@ -770,6 +770,12 @@ By default, when building statically, `stdenv` will try to add build system appr
 
 If this is undesirable, set this variable to true.
 
+##### `dontAddStaticLinkFlags` {#var-stdenv-dontAddStaticLinkFlags}
+
+By default, when building statically, `stdenv` will add `-static` to the linker flags (via `NIX_CFLAGS_LINK`).
+
+If this is undesirable — for example, when a package on a static platform must still produce selected build products as shared libraries — set this variable to true.
+
 ##### `dontAddDisableDepTrack` {#var-stdenv-dontAddDisableDepTrack}
 
 By default, the flag `--disable-dependency-tracking` is added to the configure flags to speed up Automake-based builds. If this is undesirable, set this variable to true.
