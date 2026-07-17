@@ -382,6 +382,12 @@
         ./hadrian-headers-hack.patch
       ]
 
+      # wasilibc >= 32 moved WASI API types from <wasi/api.h> to <wasi/wasip1.h>;
+      # rts/wasm/JSFFI.c uses __wasi_errno_t etc without including either header.
+      ++ lib.optionals stdenv.targetPlatform.isWasm [
+        ./rts-wasm-jsffi-wasi-include.patch
+      ]
+
       ++ (import ./common-llvm-patches.nix { inherit lib version fetchpatch; });
 
     stdenv = stdenvNoCC;

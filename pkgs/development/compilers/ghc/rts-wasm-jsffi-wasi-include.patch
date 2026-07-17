@@ -1,0 +1,13 @@
+--- a/rts/wasm/JSFFI.c
++++ b/rts/wasm/JSFFI.c
+@@ -7,6 +7,10 @@
+ 
+ #include <sysexits.h>
+ 
++#if defined(__wasi__)
++#include <wasi/wasip1.h>
++#endif
++
+ #if defined(__wasm_reference_types__)
+ 
+ extern HsBool rts_JSFFI_flag;
