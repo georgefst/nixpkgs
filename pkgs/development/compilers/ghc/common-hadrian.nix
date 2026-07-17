@@ -813,7 +813,58 @@ stdenv.mkDerivation (
           # The bootstrap binaries for aarch64 musl were built for the wrong triple.
           # https://gitlab.haskell.org/ghc/ghc/-/merge_requests/13182
           "--enable-ignore-build-platform-mismatch"
+        ]
+    # Wasm toolchain flags, taken verbatim from ghc-wasm-meta's wasi-sdk setup
+    # hook: https://gitlab.haskell.org/haskell-wasm/ghc-wasm-meta
+    #
+    # We pass these at configure time (rather than as hadrian settings) so that
+    # they are also baked into the installed compiler's settings file and thus
+    # apply when the installed GHC compiles and links user code, not just
+    # during the build of GHC itself. Both the STAGE1 and STAGE2 variables are
+    # set since the final settings file is produced by the bindist's configure
+    # script (see preInstall).
+    ++ lib.optionals targetPlatform.isWasm (
+      let
+        ccOpts = [
+          # GHC's capi FFI wrappers perform implicit integer-pointer
+          # conversions, since e.g. clockid_t is a pointer type in wasilibc
+          # and GHC binds it as CUIntPtr (see GHC #20607). These are
+          # value-preserving at runtime on wasm32 (same bit width), but
+          # clang >= 15 treats -Wint-conversion as a hard error by default.
+          "-Wno-error=int-conversion"
+          # Optimisation and wasm feature baseline used by upstream.
+          "-O3"
+          "-mcpu=lime1"
+          "-mreference-types"
+          "-msimd128"
+          # With -msimd128, the RTS' bundled xxhash.h tries to use its wasm
+          # SIMD128 support, which requires SIMDe's arm_neon.h polyfill; with
+          # a multi-target clang, its __has_include(<arm_neon.h>) check picks
+          # up the real (and incompatible) ARM header from clang's resource
+          # directory instead. ghc-wasm-meta doesn't need this flag only
+          # because wasi-sdk's clang is built without the ARM target and thus
+          # lacks the header. Safe because the RTS never uses XXH3 on 32-bit
+          # platforms (see hashBuffer in rts/Hash.c).
+          "-DXXH_NO_XXH3"
         ];
+        cxxOpts = [ "-fno-exceptions" ] ++ ccOpts;
+        linkerOpts = [
+          # --keep-section: preserve the custom sections that GHC's JSFFI
+          #   post-linker (post-link.mjs) and dynamic linker (dyld.mjs) rely on.
+          # --stack-first: place the shadow stack below the data sections so
+          #   that stack overflows trap instead of silently corrupting memory.
+          "-Wl,--error-limit=0,--keep-section=ghc_wasm_jsffi,--keep-section=target_features,--stack-first,--strip-debug"
+        ];
+      in
+      [
+        "CONF_CC_OPTS_STAGE1=${toString ccOpts}"
+        "CONF_CC_OPTS_STAGE2=${toString ccOpts}"
+        "CONF_CXX_OPTS_STAGE1=${toString cxxOpts}"
+        "CONF_CXX_OPTS_STAGE2=${toString cxxOpts}"
+        "CONF_GCC_LINKER_OPTS_STAGE1=${toString linkerOpts}"
+        "CONF_GCC_LINKER_OPTS_STAGE2=${toString linkerOpts}"
+      ]
+    );
 
     # Make sure we never relax`$PATH` and hooks support for compatibility.
     strictDeps = true;
